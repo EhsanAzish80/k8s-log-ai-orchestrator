@@ -7,9 +7,11 @@ DuckDB provides OLAP-style analytics on log data:
 - Join with metadata
 """
 import duckdb
+import os
 from typing import Any, Dict, List
 
 from src.config import settings
+from src.logging_config import get_logger
 
 
 class DuckDBStore:
@@ -18,14 +20,25 @@ class DuckDBStore:
     def __init__(self, db_path: str = None):
         """Initialize DuckDB connection."""
         self.db_path = db_path or settings.duckdb_path
+        self.logger = get_logger("STORAGE.DUCKDB")
+        
+        # Ensure directory exists
+        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        
         self.conn = duckdb.connect(self.db_path)
         self._initialize_schema()
+        
+        self.logger.info(f"Initialized DuckDB", db_path=self.db_path)
 
     def _initialize_schema(self):
         """Create tables if they don't exist."""
         self.conn.execute("""
+            CREATE SEQUENCE IF NOT EXISTS logs_id_seq START 1;
+        """)
+        
+        self.conn.execute("""
             CREATE TABLE IF NOT EXISTS logs (
-                id INTEGER PRIMARY KEY,
+                id INTEGER PRIMARY KEY DEFAULT nextval('logs_id_seq'),
                 timestamp TIMESTAMP NOT NULL,
                 namespace VARCHAR,
                 pod VARCHAR,
@@ -82,13 +95,21 @@ class DuckDBStore:
             rows,
         )
 
+        self.logger.debug(f"Inserted {len(rows)} logs")
         return len(rows)
 
-    def query(self, sql: str, params: tuple = None) -> List[Dict]:
-        """Execute SQL query and return results as list of dicts."""
-        result = self.conn.execute(sql, params or ()).fetchall()
+    def query(self, sql: str) -> List[Dict[str, Any]]:
+        """
+        Execute SQL query and return results as list of dicts.
+        
+        Args:
+            sql: SQL query string
+            
+        Returns:
+            List of row dictionaries
+        """
+        result = self.conn.execute(sql).fetchall()
         columns = [desc[0] for desc in self.conn.description]
-
         return [dict(zip(columns, row)) for row in result]
 
     def close(self):

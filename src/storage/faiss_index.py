@@ -14,6 +14,7 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 
 from src.config import settings
+from src.logging_config import get_logger
 
 
 class FAISSIndex:
@@ -23,16 +24,23 @@ class FAISSIndex:
         """Initialize FAISS index and embedding model."""
         self.index_path = index_path or settings.faiss_index_path
         self.model_name = embedding_model or settings.embedding_model
-
+        self.logger = get_logger("STORAGE.FAISS")
+        
+        # Ensure directory exists
+        os.makedirs(os.path.dirname(self.index_path), exist_ok=True)
+        
         # Load sentence transformer
+        self.logger.info(f"Loading embedding model", model=self.model_name)
         self.model = SentenceTransformer(self.model_name)
         self.dimension = self.model.get_sentence_embedding_dimension()
-
-        # Load or create index
+        
+        # Load or create FAISS index
         if os.path.exists(self.index_path):
             self.index = faiss.read_index(self.index_path)
+            self.logger.info(f"Loaded existing FAISS index", vectors=self.index.ntotal)
         else:
             self.index = faiss.IndexFlatL2(self.dimension)
+            self.logger.info(f"Created new FAISS index", dimension=self.dimension)
 
         # Metadata storage (maps vector ID -> log ID)
         self.metadata_path = self.index_path.replace(".faiss", "_metadata.pkl")
@@ -54,18 +62,27 @@ class FAISSIndex:
             return
 
         # Generate embeddings
+        self.logger.debug(f"Generating embeddings", count=len(texts))
         embeddings = self.model.encode(texts, convert_to_numpy=True)
-
-        # Add to FAISS index
+        
+        # Track starting vector ID
         start_id = self.index.ntotal
+        
+        # Add to FAISS
         self.index.add(embeddings.astype("float32"))
 
         # Store metadata mapping
         for i, log_id in enumerate(log_ids):
             self.id_map[start_id + i] = log_id
 
+        self.logger.debug(
+            f"Added vectors to index",
+            count=len(texts),
+            total_vectors=self.index.ntotal
+        )
+        
         self.save()
-
+    
     def search(self, query: str, k: int = 10) -> List[Tuple[int, float]]:
         """
         Search for similar log messages.
